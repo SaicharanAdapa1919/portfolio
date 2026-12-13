@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" class="scroll-smooth dark">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -76,9 +76,6 @@
   <style>
     * {
       box-sizing: border-box;
-    }
-    html {
-      scroll-behavior: smooth;
     }
     body {
       background-color: #020617;
@@ -3056,11 +3053,13 @@
 
       const viewport = document.getElementById('armor-viewport');
       if (viewport) {
+        viewport.style.pointerEvents = 'none';
+        viewport.style.transition = 'opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1)';
         viewport.style.opacity = '0';
+        triggerHeroTypewriterAndDraw();
         setTimeout(() => {
           viewport.style.display = 'none';
-          triggerHeroTypewriterAndDraw();
-        }, 420);
+        }, 560);
       } else {
         triggerHeroTypewriterAndDraw();
       }
@@ -3274,33 +3273,19 @@
 
       const onArrival = () => {
         if (overlay && window.gsap) {
-          gsap.to(overlay, { opacity: 0, scale: 1.05, duration: 0.25, ease: "power2.in" });
+          gsap.to(overlay, { opacity: 0, scale: 1.03, duration: 0.28, ease: "power2.out" });
         }
-        // Highlight & lock onto destination object(s)
-        const cards = target.querySelectorAll('.glass-card');
-        if (cards.length && window.gsap && !prefersReducedMotion) {
-          cards.forEach((c, idx) => {
-            c.classList.remove('transmission-locked');
-            void c.offsetWidth;
-            setTimeout(() => c.classList.add('transmission-locked'), idx * 70);
-          });
-          gsap.fromTo(cards,
-            { y: 12 },
-            { y: 0, duration: 0.45, stagger: 0.06, ease: "back.out(1.6)", clearProps: "transform", overwrite: "auto" }
-          );
-        } else {
-          target.classList.remove('transmission-locked');
-          void target.offsetWidth;
-          target.classList.add('transmission-locked');
-        }
-        playBeep(1180, 0.06);
+        target.classList.remove('transmission-locked');
+        requestAnimationFrame(() => target.classList.add('transmission-locked'));
+        playBeep(1180, 0.05);
       };
 
       if (window.gsap && window.ScrollToPlugin && !prefersReducedMotion) {
+        gsap.killTweensOf(window);
         gsap.to(window, {
-          duration: 0.72,
-          scrollTo: { y: target, offsetY: 72 },
-          ease: "power4.inOut",
+          duration: 0.78,
+          scrollTo: { y: target, offsetY: 72, autoKill: true },
+          ease: "power3.inOut",
           onComplete: onArrival
         });
       } else {
@@ -3679,24 +3664,15 @@
       }
     }
 
-    // Pre-warm certificate cache in background so clicking View Certificate is instant
-    window.addEventListener('load', () => {
-      if (!window.pdfjsLib || location.protocol === 'file:') return;
-      const urls = [
-        'certificates/elevate-labs-data-analyst-internship.pdf',
-        'certificates/aws-cloud-architecting.pdf',
-        'certificates/aws-cloud-foundations.pdf',
-        'certificates/build-secure-2026-hackathon.pdf',
-        'certificates/saylor-cs403-modern-databases.pdf',
-        'certificates/ibm-intro-generative-ai.pdf',
-        'certificates/ibm-sql-relational-databases-101.pdf',
-        'certificates/infosys-dsa-java.pdf',
-        'certificates/infosys-learn-java.pdf',
-        'certificates/infosys-fundamentals-of-routing.pdf',
-        'certificates/cisco-python-essentials-2.pdf'
-      ];
-      urls.forEach((u, i) => setTimeout(() => buildCroppedLandscapeCanvas(u).catch(() => {}), 800 + i * 180));
-    });
+    // Pre-warm single certificate lazily on hover so page load & scrolling stay 60fps
+    if (location.protocol !== 'file:') {
+      document.querySelectorAll('button[onclick*="openCertificateModal"]').forEach(btn => {
+        btn.addEventListener('mouseenter', () => {
+          const m = (btn.getAttribute('onclick') || '').match(/certificates\/[a-zA-Z0-9._-]+\.pdf/);
+          if (m) buildCroppedLandscapeCanvas(m[0]).catch(() => {});
+        }, { once: true, passive: true });
+      });
+    }
 
     function openCertificateModal(title, issuer, meta, pdfUrl, verifyUrl) {
       playTransmissionWhoosh();
