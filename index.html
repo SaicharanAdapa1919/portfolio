@@ -67,9 +67,10 @@
   <!-- Three.js (WebGL 3D Engine) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 
-  <!-- GSAP & Canvas Confetti for Sparkles & Cinematic Transitions -->
+  <!-- GSAP, PDF.js & Canvas Confetti for Sparkles, Certificates & Cinematic Transitions -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollToPlugin.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
 
   <style>
@@ -535,9 +536,11 @@
         </div>
       </div>
 
-      <!-- Original Certificate PDF Viewport -->
-      <div class="flex-1 bg-slate-950 relative">
-        <iframe id="cert-pdf-frame" src="" title="Original Certificate" class="w-full h-full border-0"></iframe>
+      <!-- Original Certificate Landscape Viewport (Auto-Cropped & Upright) -->
+      <div class="flex-1 bg-slate-950 relative flex items-center justify-center p-3 sm:p-5 overflow-hidden">
+        <div id="cert-loading" class="text-xs font-mono text-cyan-400 animate-pulse">Rendering Certificate in Landscape...</div>
+        <canvas id="cert-render-canvas" class="hidden max-w-full max-h-full object-contain rounded-lg shadow-[0_0_40px_rgba(6,182,212,0.25)] border border-slate-800"></canvas>
+        <iframe id="cert-pdf-frame" src="" title="Original Certificate" class="hidden w-full h-full border-0"></iframe>
       </div>
     </div>
   </div>
@@ -3588,13 +3591,99 @@
     }
 
     // -------------------------------------------------------------
-    // 13. Holographic Original Certificate Viewer Modal
+    // 13. Holographic Original Certificate Viewer Modal (Auto-Crop & Landscape)
     // -------------------------------------------------------------
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    async function renderCertificateLandscape(pdfUrl, canvasEl, loadingEl, fallbackFrame) {
+      if (!window.pdfjsLib || !canvasEl) {
+        if (loadingEl) loadingEl.classList.add('hidden');
+        if (fallbackFrame) {
+          fallbackFrame.src = pdfUrl;
+          fallbackFrame.classList.remove('hidden');
+        }
+        return;
+      }
+
+      try {
+        const pdf = await pdfjsLib.getDocument(pdfUrl).promise;
+        const page = await pdf.getPage(1);
+        const viewport = page.getViewport({ scale: 2.2 });
+
+        const offscreen = document.createElement('canvas');
+        offscreen.width = viewport.width;
+        offscreen.height = viewport.height;
+        const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+
+        await page.render({ canvasContext: offCtx, viewport }).promise;
+
+        // Auto-crop surrounding white page margins
+        const imgData = offCtx.getImageData(0, 0, offscreen.width, offscreen.height);
+        const { data, width, height } = imgData;
+        let minX = width, minY = height, maxX = 0, maxY = 0;
+
+        for (let y = 0; y < height; y += 2) {
+          for (let x = 0; x < width; x += 2) {
+            const idx = (y * width + x) * 4;
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
+            if (a > 20 && (r < 244 || g < 244 || b < 244)) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+
+        const pad = 4;
+        if (maxX <= minX || maxY <= minY) {
+          minX = 0; minY = 0; maxX = width; maxY = height;
+        } else {
+          minX = Math.max(0, minX - pad);
+          minY = Math.max(0, minY - pad);
+          maxX = Math.min(width, maxX + pad);
+          maxY = Math.min(height, maxY + pad);
+        }
+
+        const cropW = maxX - minX;
+        const cropH = maxY - minY;
+        const outCtx = canvasEl.getContext('2d');
+
+        // If cropped certificate is sideways/portrait, rotate 90deg clockwise into upright landscape
+        if (cropH > cropW * 1.05) {
+          canvasEl.width = cropH;
+          canvasEl.height = cropW;
+          outCtx.save();
+          outCtx.translate(cropH, 0);
+          outCtx.rotate(Math.PI / 2);
+          outCtx.drawImage(offscreen, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+          outCtx.restore();
+        } else {
+          canvasEl.width = cropW;
+          canvasEl.height = cropH;
+          outCtx.drawImage(offscreen, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+        }
+
+        if (loadingEl) loadingEl.classList.add('hidden');
+        canvasEl.classList.remove('hidden');
+      } catch (err) {
+        if (loadingEl) loadingEl.classList.add('hidden');
+        if (fallbackFrame) {
+          fallbackFrame.src = pdfUrl;
+          fallbackFrame.classList.remove('hidden');
+        }
+      }
+    }
+
     function openCertificateModal(title, issuer, meta, pdfUrl, verifyUrl) {
       playTransmissionWhoosh();
       const modal = document.getElementById('certificate-modal');
       const card = document.getElementById('certificate-modal-card');
       const frame = document.getElementById('cert-pdf-frame');
+      const renderCanvas = document.getElementById('cert-render-canvas');
+      const loadingEl = document.getElementById('cert-loading');
       const titleEl = document.getElementById('cert-modal-title');
       const issuerEl = document.getElementById('cert-modal-issuer');
       const metaEl = document.getElementById('cert-modal-meta');
@@ -3604,8 +3693,14 @@
       if (titleEl) titleEl.textContent = title;
       if (issuerEl) issuerEl.textContent = issuer;
       if (metaEl) metaEl.textContent = meta;
-      if (frame) frame.src = pdfUrl;
       if (openTabEl) openTabEl.href = pdfUrl;
+
+      if (frame) {
+        frame.src = '';
+        frame.classList.add('hidden');
+      }
+      if (renderCanvas) renderCanvas.classList.add('hidden');
+      if (loadingEl) loadingEl.classList.remove('hidden');
 
       if (verifyEl) {
         if (verifyUrl) {
@@ -3624,6 +3719,8 @@
           gsap.fromTo(card, { opacity: 0, scale: 0.92, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.35, ease: "back.out(1.5)" });
         }
       }
+
+      renderCertificateLandscape(pdfUrl, renderCanvas, loadingEl, frame);
     }
 
     function closeCertificateModal() {
